@@ -1,0 +1,121 @@
+services:
+  mcp-router:
+    build: ./mcp
+    ports:
+      - "3001:3001"
+    environment:
+      - MCP_PORT=3001
+      - LOG_LEVEL=info
+      - REDIS_URL=redis://redis:6379
+      - REDIS_QUEUE_KEY=mcp:queue:pending
+      - POSTGRES_URL=postgresql://postgres:postgres@postgres:5432/mcp
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=minioadmin
+      - MINIO_SECRET_KEY=minioadmin
+      - MINIO_BUCKET=research
+      - MINIO_SECURE=false
+      - CHROMA_HOST=chroma
+      - CHROMA_PORT=8000
+      - OLLAMA_HOST=http://ollama:11434
+      - DEFAULT_EMBED_MODEL=embed-gemma:300m
+      - EMBED_BATCH_SIZE=32
+      - EMBED_FALLBACK_MODEL=all-MiniLM-L6-v2
+    depends_on:
+      - redis
+      - postgres
+      - minio
+      - chroma
+    volumes:
+      - ./mcp:/app
+    command: uvicorn server:app --host 0.0.0.0 --port 3001
+
+  worker:
+    build: ./worker
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - REDIS_QUEUE_KEY=mcp:queue:pending
+      - POSTGRES_URL=postgresql://postgres:postgres@postgres:5432/mcp
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=minioadmin
+      - MINIO_SECRET_KEY=minioadmin
+      - MINIO_BUCKET=research
+      - MINIO_SECURE=false
+      - CHROMA_HOST=chroma
+      - CHROMA_PORT=8000
+      - OLLAMA_HOST=http://ollama:11434
+      - DEFAULT_EMBED_MODEL=embed-gemma:300m
+      - EMBED_BATCH_SIZE=32
+      - EMBED_FALLBACK_MODEL=all-MiniLM-L6-v2
+      - WORKER_POLL_INTERVAL=5
+      - WORKER_MAX_JOBS_CONCURRENT=1
+      - WORKER_MEMORY_LIMIT_MB=2048
+    depends_on:
+      - redis
+      - postgres
+      - minio
+      - chroma
+      - ollama
+    volumes:
+      - ./worker:/app
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          memory: 2G
+    command: python worker.py
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: mcp
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+
+  minio:
+    image: minio/minio:latest
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+
+  chroma:
+    image: chromadb/chroma:latest
+    ports:
+      - "8000:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    environment:
+      - IS_PERSISTENT=TRUE
+      - PERSIST_DIRECTORY=/chroma/chroma
+
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    # GPU optional. CPU works fine for 300M model.
+
+volumes:
+  redis_data:
+  postgres_data:
+  minio_data:
+  chroma_data:
+  ollama_data:
